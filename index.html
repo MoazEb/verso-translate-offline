@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--
   VERSO - the translation bench of the offline package (ollama-qwen-uncensored).
-  Served by open-gui.sh (Linux) or serve.ps1 (Windows) on 127.0.0.1:8765.
+  Served by gui/open-gui.sh (Linux) or windows\6-gui.bat (Windows) on 127.0.0.1:8765.
   Opening it as file:// does not work: Ollama rejects Origin "null" with 403.
   No internet, no webfonts, no build step - app.css + langs.js + app.js only.
 -->
@@ -102,7 +102,7 @@
       <button class="btn quiet" id="stop" hidden>Stop</button>
     </div>
 
-    <div class="proofwrap">
+    <div class="proofwrap" id="proofwrap">
       <article class="sheet" id="sheet" data-state="idle" lang="en">
         <div class="progress" aria-hidden="true"><i id="progressBar"></i></div>
         <div class="proof" id="out" dir="auto">
@@ -110,6 +110,21 @@
           Bold, lists and quotations keep their shape; Arabic runs right to left.</span>
         </div>
       </article>
+
+      <section class="meanings" id="meanings" hidden aria-labelledby="meanToggle">
+        <div class="mhead">
+          <button class="mtoggle" id="meanToggle" aria-expanded="true" aria-controls="meanBody">
+            <span class="mchev" aria-hidden="true">&#9662;</span>
+            <span class="mk">translations of</span>
+            <span class="msrc" id="meanSrc" dir="auto"></span>
+            <span class="mcount" id="meanCount"></span>
+          </button>
+          <button class="mrefresh" id="meanRefresh" title="Look up the meanings again" aria-label="Look up the meanings again">&#8635;</button>
+        </div>
+        <div class="mbody" id="meanBody">
+          <div class="mgroups" id="meanGroups"></div>
+        </div>
+      </section>
     </div>
 
     <div class="verify" id="verifyBox" hidden>

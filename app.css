@@ -354,6 +354,56 @@ body.dragging .dropzone{border-color:var(--accent);background:var(--paper-2)}
 .sheet[data-state="run"] .progress i{width:35%;animation:sweep 1.6s cubic-bezier(.4,0,.2,1) infinite}
 .sheet[data-state="done"] .progress i{width:100%;opacity:.25}
 
+/* dictionary senses under the proof */
+.meanings{max-width:74ch;margin:14px auto 24px;border-top:1px solid var(--rule-strong)}
+.mhead{display:flex;align-items:flex-start;gap:6px;padding:9px 0 8px;border-bottom:1px solid var(--rule-strong)}
+.mtoggle{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 8px;flex:1;min-width:0;text-align:start;padding:2px 0}
+.mchev{font:10px/1 var(--mono);color:var(--mute);transition:transform .2s;align-self:center}
+.meanings.closed .mchev{transform:rotate(-90deg)}
+.mk{font:600 10px/1.5 var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--mute)}
+.msrc{font:400 15px/1.35 var(--serif);color:var(--ink);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mcount{font:500 10.5px/1.5 var(--mono);letter-spacing:.02em;color:var(--mute)}
+.mrefresh{
+  flex:none;width:28px;height:26px;display:grid;place-items:center;margin-top:-1px;
+  border:1px solid transparent;border-radius:var(--r);color:var(--ink-2);
+  font:16px/1 var(--mono);transition:background var(--dur),color var(--dur),border-color var(--dur);
+}
+.mrefresh:hover{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.mrefresh[disabled]{opacity:.35;cursor:default;background:none;color:var(--ink-2);border-color:transparent}
+.mrefresh.busy{animation:pulse 1.1s infinite}
+.mgroups{padding:2px 0 0}
+.mgroup{padding:12px 0 2px}
+.mgroup + .mgroup{border-top:1px solid var(--rule)}
+.mpos{display:flex;align-items:center;gap:10px;margin:0 0 2px;font:600 10px/1.6 var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--mute)}
+.mpos::after{content:"";flex:1;height:1px;background:var(--rule)}
+.mrow{
+  display:block;width:100%;text-align:start;padding:9px 8px 9px 10px;
+  border-bottom:1px solid var(--rule);position:relative;
+  transition:background var(--dur);
+}
+.mrow:last-child{border-bottom:0}
+.mrow:hover{background:var(--paper)}
+.mrow:focus-visible{outline:1px solid var(--accent);outline-offset:-3px}
+.mrow.on{background:var(--paper)}
+.mrow.on::before{content:"";position:absolute;inset-inline-start:0;top:10px;bottom:10px;width:2px;background:var(--accent)}
+.mline{display:flex;align-items:baseline;gap:8px;min-width:0}
+.mterm{font:400 16.5px/1.45 var(--serif);color:var(--ink);overflow-wrap:anywhere}
+.mterm.rtl{font-family:var(--arabic);line-height:1.75}
+.muse{font:600 9.5px/1 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--accent);white-space:nowrap}
+.msyn{display:block;margin-top:2px;font:400 12.5px/1.45 var(--sans);color:var(--mute);overflow-wrap:anywhere}
+.msyn.rtl{font-family:var(--arabic);line-height:1.65}
+.mload{display:grid;gap:10px;padding:16px 8px 10px}
+.mload i{display:block;height:9px;background:var(--rule);opacity:.5;animation:pulse 1.3s infinite}
+.mload i:nth-child(1){width:31%}
+.mload i:nth-child(2){width:58%}
+.mload i:nth-child(3){width:44%}
+.merr{display:flex;gap:10px;align-items:baseline;padding:14px 8px 6px;font:400 13px/1.5 var(--serif);color:var(--mute)}
+.merr button{
+  font:600 10px/1 var(--mono);letter-spacing:.12em;text-transform:uppercase;
+  color:var(--accent);border-bottom:1px solid var(--accent);padding:0 0 2px;
+}
+.proofwrap.hasmeanings .sheet{min-height:0}
+
 /* target toolbar */
 .toolrow{
   display:flex;align-items:center;gap:2px;flex-wrap:wrap;
@@ -592,6 +642,11 @@ body.dragging .dropzone{border-color:var(--accent);background:var(--paper-2)}
   .ghost{padding:8px 7px}
   .sheet{padding:24px 20px}
   .proof{font-size:17px}
+  .meanings{margin-top:12px}
+  .mhead{padding-top:8px}
+  .msrc{font-size:14px}
+  .mcount{flex-basis:100%;margin-inline-start:18px}
+  .mterm{font-size:16px}
   #src{font-size:17.5px}
   .topbar{gap:6px}
   .rail .hide-sm{display:none}
@@ -599,7 +654,7 @@ body.dragging .dropzone{border-color:var(--accent);background:var(--paper-2)}
 
 /* ---------------------------------------------------------------- print */
 @media print{
-  .topbar,.spine,.toolrow,.rail,.panel,.scrim,.toast,.trace,.verify,.pfoot,.progress{display:none !important}
+  .topbar,.spine,.toolrow,.rail,.panel,.scrim,.toast,.trace,.verify,.pfoot,.progress,.meanings{display:none !important}
   body{height:auto;overflow:visible;display:block;background:#fff}
   .bench{display:block}
   .source{display:none}

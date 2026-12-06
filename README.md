@@ -20,6 +20,8 @@ only to the Ollama server on your own machine and keeps everything else in `loca
   sentence at a time; the next sentence is synthesised while the current one plays.
 - **Glossary and memory** - terms forced through every prompt, plus a translation memory
   for repeated sentences.
+- **Wording variants** - after a short translation, up to six senses grouped by part of
+  speech with source-language synonyms; click one to put that rendering in the answer.
 - **Check** - translates the answer back and scores the round trip.
 - **History and log** - the last 60 runs and every request, exportable as `.jsonl`.
 - Streaming tokens, tok/s, prompt speed and load time after every run.

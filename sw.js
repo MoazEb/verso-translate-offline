@@ -1,7 +1,7 @@
 /* Verso service worker - keeps the bench usable with the network unplugged.
    The Ollama API lives on another origin and never passes through here.
    Bump VERSION whenever index.html, app.css, app.js or langs.js change. */
-const VERSION = 'verso-v12';
+const VERSION = 'verso-v13';
 const SHELL = [
   './', 'index.html', 'app.css', 'app.js', 'langs.js',
   'manifest.webmanifest', 'icon.svg', 'icon-192.png'

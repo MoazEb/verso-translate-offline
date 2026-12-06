@@ -33,7 +33,7 @@ function store(key, value) {
 }
 
 const DEFAULTS = {
-  host: 'http://127.0.0.1:11434',
+  host: 'http://127.0.0.1:11435',
   model: '', dmodel: '', temp: 0, ctx: 8192, maxtok: '', keep: '30m',
   tone: '', warm: false, unload: true, autodetect: true,
   from: 'en', to: 'ar-EG', theme: '', voice: 'auto', rate: 1
@@ -643,6 +643,7 @@ let busy = false, AC = null, userStop = false, RAW = '', LAST = null;
 let STALLED = false;   /* the stream went quiet and the watchdog aborted it */
 let OUT = '', curText = '';
 let paintAt = 0;
+const MEAN = { token: 0, ctrl: null, busy: false, open: true, source: '', groups: [] };
 
 function setState(txt, cls) {
   $('state').textContent = txt;
@@ -726,6 +727,7 @@ function updateSheetMeta() {
   if (LAST && LAST.passages > 1) bits.push(LAST.passages + ' passages');
   if (LAST && LAST.speed) bits.push(LAST.speed.toFixed(1) + ' tok/s');
   if (LAST && LAST.ms) bits.push((LAST.ms / 1000).toFixed(1) + 's');
+  if (LAST && LAST.sense && LAST.sense.pos) bits.push('sense · ' + LAST.sense.pos.toLowerCase());
   $('sheetMeta').textContent = bits.join(' · ');
 }
 
@@ -793,6 +795,7 @@ function fillTrace(meta, prompt) {
 
 async function runTranslate(force) {
   if (busy) { toast('a run is still going - stop it first'); return; }
+  hideMeanings();
   const mode = bodyMode();
   if (mode === 'doc') { runDoc(); return; }
   const text = $('src').value.trim();
@@ -814,11 +817,12 @@ async function runTranslate(force) {
       $('sheet').lang = t.c;
       setResult(OUT, { rtl: langFont(t.c) === 'rtl' });
       setState('from memory', 'ok');
-      LAST = { model: 'memory', passages: 1, toks: 0, ms: 0, srcFull: text, at: Date.now() };
+      LAST = { model: 'memory', kind: def ? 'de' : 'tr', passages: 1, toks: 0, ms: 0, srcFull: text, at: Date.now() };
       updateSheetMeta();
       $('sheetMeta').textContent += ' \u00b7 from memory ' + ago(m.ts);
       fillTrace(LAST, systemPrompt(f, t) + '\n\n' + text);
       toast('reused from memory - press Again to redo it');
+      if (!def) startMeanings();
       return;
     }
   }
@@ -904,7 +908,7 @@ async function runTranslate(force) {
   }
   const speed = lets.evalMs > 0 ? (lets.toks / (lets.evalMs / 1000)) : 0;
   const meta = {
-    model: model, passages: chunks.length, toks: lets.toks, ptoks: lets.ptoks,
+    model: model, kind: def ? 'de' : 'tr', passages: chunks.length, toks: lets.toks, ptoks: lets.ptoks,
     ms: ms, speed: speed, load: lets.load, reason: lets.reason,
     srcFull: text, at: Date.now()
   };
@@ -937,6 +941,301 @@ async function runTranslate(force) {
   } else {
     setState(userStop ? 'stopped' : 'done', userStop ? 'err' : 'ok');
   }
+  if (!def && !userStop && chunks.length === 1) startMeanings();
+}
+
+/* ---------------------------------------------------------------- senses */
+function meaningShort(text) {
+  const s = String(text || '').trim();
+  if (!s || s.length > 60 || s.indexOf('\n') >= 0) return false;
+  if (/[.!?؟。！]/.test(s)) return false;
+  const words = s.split(/\s+/).filter(Boolean);
+  return words.length >= 1 && words.length <= 4;
+}
+function meaningEligible(src) {
+  return bodyMode() === 'tr' && !busy && !!RAW && !!LAST &&
+    LAST.kind === 'tr' && LAST.passages === 1 && LAST.srcFull === src && meaningShort(src);
+}
+function meaningPrompt(src, sf, tf) {
+  const sl = sf.n + ' (' + sf.c + ')';
+  const tl = tf.n + ' (' + tf.c + ')';
+  return 'Bilingual dictionary task. Source: ' + JSON.stringify(src) + ' in ' + sl + '. Target: ' + tl + '.\n' +
+    'List up to 6 distinct common meanings, grouped by part of speech. For each meaning write one short gloss in ' +
+    sf.n + ', the ' + tf.n + ' translation, and 2-4 ' + sf.n + ' synonyms that show how this sense differs from ' +
+    'the others. The part of speech, the gloss and the synonyms must stay in ' + sf.n + '; only the TERM is in ' +
+    tf.n + '. Use the exact target variety. Do not invent rare senses.\n' +
+    'Output exactly:\n' +
+    'POS: <part of speech in ' + sf.n + '>\n' +
+    'SENSE: <short gloss in ' + sf.n + '>\n' +
+    'TERM: <term in ' + tf.n + '>\n' +
+    'SYN: <' + sf.n + ' synonym>, <' + sf.n + ' synonym>\n' +
+    'POS: ...\n' +
+    '...\n\n' +
+    'No other text.';
+}
+function cleanTerm(t) {
+  let s = String(t || '').replace(/[*_\x60]/g, ' ').trim();
+  s = s.replace(/^\s*(?:-|\d+[.)])\s+/, '');
+  s = s.replace(/\s*\([A-Za-z][^)]*\)\s*$/, '');
+  s = s.replace(/^[\s"'“”‘’]+|[\s"'“”‘’.,;:]+$/g, '');
+  return s.replace(/\s+/g, ' ').trim();
+}
+function splitSyns(s) {
+  return String(s || '').replace(/[*_\x60]/g, '')
+    .split(/[,;،]/)
+    .map((x) => x.replace(/^\s*-\s*/, '').trim())
+    .filter((x) => x && !/^(none|n\/a|no synonyms?)$/i.test(x))
+    .slice(0, 6);
+}
+function foldTerm(s) {
+  return String(s || '').normalize('NFKD')
+    .replace(/[\u064B-\u065F\u0670]/g, '')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ').trim().toLowerCase();
+}
+function sameTerm(a, b) {
+  const x = foldTerm(a);
+  return !!x && x === foldTerm(b);
+}
+function parseMeanings(text) {
+  const groups = [];
+  const seenPos = new Map();
+  let group = null;
+  let row = null;
+  const groupFor = (pos) => {
+    const p = String(pos || '').replace(/[*_\x60]/g, '').replace(/\([^)]*\)/g, '').trim().toUpperCase() || 'MEANINGS';
+    const key = foldTerm(p) || 'meanings';
+    if (seenPos.has(key)) return seenPos.get(key);
+    const g = { pos: p, rows: [] };
+    seenPos.set(key, g);
+    groups.push(g);
+    return g;
+  };
+  const nextRow = () => {
+    if (!group) group = groupFor('');
+    row = { term: '', sense: '', syns: [] };
+    group.rows.push(row);
+    return row;
+  };
+  for (const raw of String(text || '').split(/\r?\n/)) {
+    const line = raw.trim().replace(/^[*_\x60#\s]+/, '').replace(/[*_\x60\s]+$/, '');
+    if (!line) continue;
+    let m;
+    if ((m = line.match(/^POS\s*[:：]\s*(.*)$/i))) {
+      group = groupFor(m[1]);
+      row = null;
+      continue;
+    }
+    if ((m = line.match(/^SENSE\s*[:：]\s*(.*)$/i))) {
+      row = nextRow();
+      row.sense = m[1].replace(/[*_\x60]/g, '').trim();
+      continue;
+    }
+    if ((m = line.match(/^(?:TERM|TRANSLATION)\s*[:：]\s*(.*)$/i))) {
+      if (!row || row.term) row = nextRow();
+      let t = m[1];
+      const bar = t.indexOf('|');
+      if (bar >= 0) {
+        row.syns = splitSyns(t.slice(bar + 1));
+        t = t.slice(0, bar);
+      }
+      row.term = cleanTerm(t);
+      continue;
+    }
+    if ((m = line.match(/^(?:SYN|SYNONYMS?)\s*[:：]\s*(.*)$/i))) {
+      if (!row) row = nextRow();
+      row.syns = splitSyns(m[1]);
+      continue;
+    }
+    if ((m = line.match(/^(?:[-*•]|\d+[.)])\s+(.*)$/))) {
+      const body = m[1];
+      const bar = body.indexOf('|');
+      const term = cleanTerm(bar >= 0 ? body.slice(0, bar) : body);
+      if (!term) continue;
+      if (!group) group = groupFor('');
+      row = { term: term, sense: '', syns: bar >= 0 ? splitSyns(body.slice(bar + 1)) : [] };
+      group.rows.push(row);
+      continue;
+    }
+  }
+  const out = [];
+  for (const g of groups) {
+    const seen = new Set();
+    g.rows = g.rows.filter((r) => {
+      r.term = cleanTerm(r.term);
+      if (!r.term) return false;
+      const k = foldTerm(r.term) + '|' + foldTerm(r.sense);
+      if (seen.has(k)) return false;
+      seen.add(k);
+      r.syns = r.syns.filter((x, i) => r.syns.indexOf(x) === i);
+      return true;
+    });
+    if (g.rows.length) out.push(g);
+  }
+  const capped = [];
+  let left = 10;
+  for (const g of out) {
+    const rows = g.rows.slice(0, left);
+    if (rows.length) capped.push({ pos: g.pos, rows: rows });
+    left -= rows.length;
+    if (left <= 0) break;
+  }
+  return capped;
+}
+function meaningOpen(on) {
+  MEAN.open = !!on;
+  $('meanBody').hidden = !MEAN.open;
+  $('meanings').classList.toggle('closed', !MEAN.open);
+  $('meanToggle').setAttribute('aria-expanded', String(MEAN.open));
+}
+function abortMeanings() {
+  MEAN.token++;
+  if (MEAN.ctrl) {
+    try { MEAN.ctrl.abort(); } catch (e) { /* already gone */ }
+    MEAN.ctrl = null;
+  }
+  MEAN.busy = false;
+}
+function hideMeanings() {
+  abortMeanings();
+  MEAN.groups = [];
+  MEAN.source = '';
+  $('meanings').hidden = true;
+  $('meanGroups').innerHTML = '';
+  $('meanSrc').textContent = '';
+  $('meanCount').textContent = '';
+  $('meanRefresh').disabled = true;
+  $('meanRefresh').classList.remove('busy');
+  $('proofwrap').classList.remove('hasmeanings');
+}
+function renderMeanings() {
+  const groups = MEAN.groups || [];
+  const total = groups.reduce((n, g) => n + g.rows.length, 0);
+  const pos = groups.length;
+  $('meanCount').textContent = total
+    ? total + (total === 1 ? ' meaning' : ' meanings') + (pos > 1 ? ' \u00b7 ' + pos + ' parts of speech' : '')
+    : '';
+  const termRtl = langFont(S.to) === 'rtl';
+  const synRtl = langFont(S.from) === 'rtl';
+  $('meanGroups').innerHTML = groups.map((g, gi) =>
+    '<div class="mgroup"><div class="mpos">' + esc(g.pos) + '</div>' +
+    g.rows.map((r, ri) => {
+      const on = sameTerm(r.term, RAW);
+      const sub = r.syns.length ? r.syns.join(', ') : r.sense;
+      const label = r.term + (r.sense ? ' \u2014 ' + r.sense : '') +
+        (r.syns.length ? ' (' + r.syns.join(', ') + ')' : '');
+      return '<button type="button" class="mrow' + (on ? ' on' : '') + '" data-g="' + gi +
+        '" data-r="' + ri + '" aria-pressed="' + on + '" title="' + esc(label) +
+        '" aria-label="' + esc(label) + '">' +
+        '<span class="mline"><span class="mterm' + (termRtl ? ' rtl' : '') +
+        '" dir="auto">' + esc(r.term) + '</span>' +
+        (on ? '<span class="muse">in use</span>' : '') + '</span>' +
+        (sub ? '<span class="msyn' + (synRtl ? ' rtl' : '') + '" dir="auto">' + esc(sub) + '</span>' : '') +
+        '</button>';
+    }).join('') + '</div>'
+  ).join('');
+  $('meanRefresh').disabled = MEAN.busy;
+}
+function startMeanings() {
+  const src = $('src').value.trim();
+  if (!meaningEligible(src)) { hideMeanings(); return; }
+  abortMeanings();
+  const token = ++MEAN.token;
+  const sf = byCode(S.from) || { n: S.from, c: S.from };
+  const tf = byCode(S.to) || { n: S.to, c: S.to };
+  const model = S.model || '';
+  if (!model) { hideMeanings(); return; }
+  MEAN.busy = true;
+  MEAN.source = src;
+  MEAN.groups = [];
+  MEAN.ctrl = new AbortController();
+  const ctrl = MEAN.ctrl;
+  $('meanings').hidden = false;
+  $('proofwrap').classList.add('hasmeanings');
+  $('meanSrc').textContent = '\u201c' + (src.length > 34 ? src.slice(0, 33) + '\u2026' : src) + '\u201d';
+  $('meanCount').textContent = 'finding senses\u2026';
+  $('meanRefresh').disabled = true;
+  $('meanRefresh').classList.add('busy');
+  $('meanGroups').innerHTML = '<div class="mload" aria-label="Finding meanings"><i></i><i></i><i></i></div>';
+  meaningOpen(true);
+  let lastPaint = 0;
+  chat({
+    model: model,
+    messages: [{ role: 'user', content: meaningPrompt(src, sf, tf) }],
+    options: {
+      temperature: 0.3, num_ctx: Number(S.ctx) || 8192, num_predict: 620,
+      top_p: 0.9, top_k: 20, repeat_penalty: 1.05
+    },
+    signal: ctrl.signal,
+    onToken: (full) => {
+      if (token !== MEAN.token) return;
+      const now = performance.now();
+      if (now - lastPaint < 140) return;
+      lastPaint = now;
+      const groups = parseMeanings(full);
+      if (groups.length) { MEAN.groups = groups; renderMeanings(); }
+    }
+  }).then((res) => {
+    if (token !== MEAN.token) return;
+    MEAN.busy = false;
+    MEAN.ctrl = null;
+    $('meanRefresh').disabled = false;
+    $('meanRefresh').classList.remove('busy');
+    const groups = parseMeanings(res.text);
+    if (!groups.length) {
+      MEAN.groups = [];
+      $('meanCount').textContent = '';
+      $('meanGroups').innerHTML = '<div class="merr"><span>No meanings came back.</span>' +
+        '<button type="button" data-act="retry">Retry</button></div>';
+      return;
+    }
+    MEAN.groups = groups;
+    renderMeanings();
+  }).catch((err) => {
+    if (token !== MEAN.token) return;
+    MEAN.busy = false;
+    MEAN.ctrl = null;
+    $('meanRefresh').disabled = false;
+    $('meanRefresh').classList.remove('busy');
+    MEAN.groups = [];
+    $('meanCount').textContent = '';
+    $('meanGroups').innerHTML = '<div class="merr"><span>' +
+      esc(err && err.name === 'AbortError' ? 'The lookup stalled.' : 'The lookup failed.') +
+      '</span><button type="button" data-act="retry">Retry</button></div>';
+  });
+}
+function adoptSense(gi, ri, keepFocus) {
+  const g = MEAN.groups[gi];
+  const r = g && g.rows[ri];
+  if (!r || !r.term || sameTerm(r.term, RAW)) return;
+  ttsStop();
+  RAW = r.term;
+  if (LAST) {
+    LAST.sense = { term: r.term, pos: g.pos, gloss: r.sense || '' };
+    LAST.back = null;
+  }
+  $('verifyBox').hidden = true;
+  $('raw').classList.remove('on');
+  $('raw').textContent = 'Source';
+  $('sheet').lang = S.to;
+  setResult(r.term, { rtl: langFont(S.to) === 'rtl', keepScroll: true });
+  sheetState('done');
+  setActions(true);
+  updateSheetMeta();
+  if (HIST[0] && HIST[0].src === MEAN.source && HIST[0].f === S.from && HIST[0].t === S.to) {
+    HIST[0].out = r.term;
+    HIST[0].sense = { pos: g.pos, gloss: r.sense || '' };
+    saveHistory();
+    drawHistory();
+  }
+  const key = tmKey('tr', S.from, S.to, MEAN.source);
+  if (TM[key]) { TM[key].o = r.term; TM[key].ts = Date.now(); saveMemory(); }
+  renderMeanings();
+  if (keepFocus) {
+    const row = $('meanGroups').querySelector('.mrow.on');
+    if (row) { try { row.focus({ preventScroll: true }); } catch (e) { row.focus(); } }
+  }
+  toast(g.pos === 'MEANINGS' ? 'using this sense' : 'using the ' + g.pos.toLowerCase() + ' sense');
 }
 
 /* ---------------------------------------------------------------- verify */
@@ -1547,6 +1846,7 @@ function drawHistory() {
 function restoreHistory(i) {
   const h = HIST[i];
   if (!h) return;
+  hideMeanings();
   S.from = h.f; S.to = h.t; saveSettings();
   srcCombo.sync(); tgtCombo.sync(); syncDir();
   applyMode(h.mode === 'document' ? 'doc' : (h.mode === 'define' ? 'de' : 'tr'));
@@ -1637,13 +1937,14 @@ async function pingServer() {
     return true;
   } catch (e) {
     setState('server offline', 'err');
-    toast('cannot reach ' + apiBase() + ' - is serve.py running?');
+    toast('cannot reach ' + apiBase() + ' - is 6-gui.bat running?');
     return false;
   }
 }
 
 /* ---------------------------------------------------------------- modes */
 function applyMode(m) {
+  hideMeanings();
   if (m !== 'doc') m = (m === 'de' ? 'de' : 'tr');
   document.body.dataset.mode = m;
   $('bench').dataset.mode = m;
@@ -1686,15 +1987,15 @@ function drawThumbs() {
 }
 
 /* ---------------------------------------------------------------- boot */
-const srcCombo = makeCombo('src', () => S.from, (c) => { S.from = c; saveSettings(); syncDir(); });
-const tgtCombo = makeCombo('tgt', () => S.to, (c) => { S.to = c; saveSettings(); syncDir(); });
+const srcCombo = makeCombo('src', () => S.from, (c) => { S.from = c; saveSettings(); syncDir(); hideMeanings(); });
+const tgtCombo = makeCombo('tgt', () => S.to, (c) => { S.to = c; saveSettings(); syncDir(); hideMeanings(); });
 
 function wire() {
   /* tabs + modes */
   $$('.tab').forEach((b) => b.addEventListener('click', () => { applyMode(b.dataset.mode); }));
   $('swap').addEventListener('click', () => {
     const a = S.from; S.from = S.to; S.to = a;
-    saveSettings(); srcCombo.sync(); tgtCombo.sync(); syncDir();
+    saveSettings(); srcCombo.sync(); tgtCombo.sync(); syncDir(); hideMeanings();
     toast(S.from + ' \u2192 ' + S.to);
   });
   $('retry').addEventListener('click', () => runTranslate(true));
@@ -1704,6 +2005,7 @@ function wire() {
     setState('stopping', 'run');
     if (AC) AC.abort();
   });
+  $('src').addEventListener('input', hideMeanings);
   $('src').addEventListener('input', debounce(updateCounts, 140));
   $('src').addEventListener('paste', () => {
     const wasEmpty = !$('src').value.trim();
@@ -1711,7 +2013,7 @@ function wire() {
       if (!S.autodetect || !wasEmpty) return;
       const guess = detectLang($('src').value);
       if (guess && guess !== S.from && byCode(guess)) {
-        S.from = guess; saveSettings(); srcCombo.sync(); syncDir();
+        S.from = guess; saveSettings(); srcCombo.sync(); syncDir(); hideMeanings();
         toast('detected ' + byCode(guess).n + ' - change it in the picker if wrong');
       }
     }, 80);
@@ -1721,11 +2023,12 @@ function wire() {
     if (!guess) { toast('not enough text to guess'); return; }
     const e = byCode(guess);
     if (!e) { toast('guessed ' + guess + ', not in the list'); return; }
-    S.from = e.c; saveSettings(); srcCombo.sync(); syncDir();
+    S.from = e.c; saveSettings(); srcCombo.sync(); syncDir(); hideMeanings();
     toast('looks like ' + e.n);
   });
   $('clear').addEventListener('click', () => {
     $('src').value = '';
+    hideMeanings();
     IMGS.length = 0; drawThumbs();
     RAW = ''; LAST = null;
     setResult('', {}); sheetState('idle');
@@ -1749,10 +2052,20 @@ function wire() {
     }
   });
   $('verifyBtn').addEventListener('click', checkBack);
+  $('meanToggle').addEventListener('click', () => meaningOpen(!MEAN.open));
+  $('meanRefresh').addEventListener('click', () => { if (!MEAN.busy) startMeanings(); });
+  $('meanGroups').addEventListener('click', (e) => {
+    const retry = e.target.closest('[data-act="retry"]');
+    if (retry) { startMeanings(); return; }
+    const row = e.target.closest('.mrow');
+    if (!row) return;
+    adoptSense(Number(row.dataset.g), Number(row.dataset.r), e.detail === 0);
+  });
   $('speak').addEventListener('click', speak);
   $('readSrc').addEventListener('click', readSource);
   $('toInput').addEventListener('click', () => {
     if (!RAW) return;
+    hideMeanings();
     $('src').value = RAW;
     const a = S.from; S.from = S.to; S.to = a;
     saveSettings(); srcCombo.sync(); tgtCombo.sync(); syncDir();
@@ -1866,8 +2179,8 @@ function wire() {
       if (after) after(v);
     });
   };
-  bind('setHost', 'host', (v) => String(v).trim().replace(/\/+$/, ''), () => pingServer());
-  bind('setModel', 'model');
+  bind('setHost', 'host', (v) => String(v).trim().replace(/\/+$/, ''), () => { hideMeanings(); pingServer(); });
+  bind('setModel', 'model', null, () => hideMeanings());
   bind('setDModel', 'dmodel');
   bind('setTemp', 'temp', (v) => clamp(parseFloat(v) || 0, 0, 2));
   bind('setCtx', 'ctx', (v) => clamp(parseInt(v, 10) || 8192, 512, 131072));
@@ -2032,7 +2345,7 @@ async function boot() {
   const ok = await pingServer();
   if (!ok) {
     $('out').innerHTML = '<span class="ph">The bench is set, but no server answers at <b>' + esc(apiBase()) +
-      '</b>.<br><br>Start it with <kbd>python3 serve.py</kbd> or <kbd>powershell -File serve.ps1</kbd>, ' +
+      '</b>.<br><br>Start it with <kbd>windows\\6-gui.bat</kbd> or <kbd>linux/serve.sh</kbd>, ' +
       'then press Settings &rarr; Test connection.</span>';
   }
   const noSw = new URLSearchParams(location.search).has('nosw');
