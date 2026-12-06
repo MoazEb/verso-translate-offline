@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<!--
+  VERSO - the translation bench of the offline package (ollama-qwen-uncensored).
+  Served by open-gui.sh (Linux) or serve.ps1 (Windows) on 127.0.0.1:8765.
+  Opening it as file:// does not work: Ollama rejects Origin "null" with 403.
+  No internet, no webfonts, no build step - app.css + langs.js + app.js only.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Verso - translate offline</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f1ece1">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="icon" href="icon-192.png" sizes="192x192" type="image/png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <b>Verso</b><span class="dot" aria-hidden="true"></span>
+    <span class="who">translation bench &middot; offline</span>
+  </div>
+
+  <nav class="tabs" role="tablist" aria-label="Work mode">
+    <button class="tab" role="tab" data-mode="tr" aria-selected="true" id="tab-tr">Translate</button>
+    <button class="tab" role="tab" data-mode="de" aria-selected="false" id="tab-de">Define</button>
+    <button class="tab" role="tab" data-mode="doc" aria-selected="false" id="tab-doc">Document</button>
+  </nav>
+
+  <div class="ui">
+    <div class="status" id="status" title="model server">
+      <i class="led"></i><span id="statusText">connecting</span>
+    </div>
+    <button class="ghost" id="openGloss" title="Glossary (Ctrl+G)">Glossary</button>
+    <button class="ghost" id="openHist" title="History (Ctrl+H)">History</button>
+    <button class="ghost" id="openLog" title="Request log">Log</button>
+    <button class="ghost" id="openSet" title="Settings (Ctrl+,)">Settings</button>
+    <button class="ghost" id="theme" title="Paper / ink" aria-label="Toggle theme">&#9680;</button>
+  </div>
+</header>
+
+<main class="bench" id="bench" data-mode="tr">
+
+  <section class="pane source" aria-label="Source">
+    <div class="phead">
+      <span class="eyebrow" id="srcEyebrow">source</span>
+      <div class="lang" id="srcLang">
+        <input id="srcInput" autocomplete="off" spellcheck="false" role="combobox"
+               aria-expanded="false" aria-autocomplete="list" aria-label="Source language">
+        <span class="caret" aria-hidden="true">&#9662;</span>
+        <div class="menu" id="srcMenu" role="listbox" hidden></div>
+      </div>
+      <button class="btn quiet tiny" id="detect" title="Guess the language from the text">Detect</button>
+    </div>
+
+    <div class="srcarea">
+      <textarea id="src" spellcheck="false" dir="auto"
+        placeholder="Type or paste a passage. Ctrl + Enter sends it to the press."></textarea>
+    </div>
+
+    <div class="dropzone" id="docDrop" hidden>
+      <strong>Drop a file here</strong>
+      <span>.txt &middot; .md &middot; .srt &middot; .vtt &nbsp;-&nbsp; or click to choose</span>
+      <span>subtitles keep their timings; plain text is split by paragraph</span>
+    </div>
+    <div class="doclist" id="docList" hidden></div>
+
+    <div class="pfoot">
+      <span class="meta" id="count">0 characters</span>
+      <span class="meta" id="chunkInfo"></span>
+      <span class="spacer"></span>
+      <div id="thumbs"></div>
+      <button class="foot-btn" id="readSrc" title="Read the source aloud" disabled>Read</button>
+      <button class="foot-btn" id="attach" title="Translate text in a screenshot">+ image</button>
+      <button class="foot-btn" id="clear">Clear</button>
+      <input type="file" id="file" accept="image/*" multiple hidden>
+      <input type="file" id="fileDoc" accept=".txt,.md,.srt,.vtt,text/plain" hidden>
+    </div>
+  </section>
+
+  <div class="spine" aria-hidden="false">
+    <button class="swap" id="swap" title="Swap the two languages (Ctrl+S)">&#8646;</button>
+    <span class="dir" id="dirLabel">en &rarr; ar-EG</span>
+  </div>
+
+  <section class="pane target" aria-label="Translation">
+    <div class="phead">
+      <span class="eyebrow" id="tgtEyebrow">target</span>
+      <div class="lang" id="tgtLang">
+        <input id="tgtInput" autocomplete="off" spellcheck="false" role="combobox"
+               aria-expanded="false" aria-autocomplete="list" aria-label="Target language">
+        <span class="caret" aria-hidden="true">&#9662;</span>
+        <div class="menu" id="tgtMenu" role="listbox" hidden></div>
+      </div>
+      <button class="btn primary" id="run"><span id="runLabel">Translate</span>
+        <span class="arw" aria-hidden="true">&rarr;</span> <kbd id="runKbd">Ctrl &#8629;</kbd></button>
+      <button class="btn quiet" id="stop" hidden>Stop</button>
+    </div>
+
+    <div class="proofwrap">
+      <article class="sheet" id="sheet" data-state="idle" lang="en">
+        <div class="progress" aria-hidden="true"><i id="progressBar"></i></div>
+        <div class="proof" id="out" dir="auto">
+          <span class="ph">The proof lands here, set in the target language.
+          Bold, lists and quotations keep their shape; Arabic runs right to left.</span>
+        </div>
+      </article>
+    </div>
+
+    <div class="verify" id="verifyBox" hidden>
+      <span class="k">back-translation</span>
+      <span class="v"><span class="score" id="vScore">-</span> <span id="vNote"></span></span>
+    </div>
+
+    <div class="toolrow">
+      <div class="tool"><button class="btn" id="copy" disabled title="Copy the answer">Copy</button></div>
+      <div class="tool"><button class="btn" id="exportBtn" disabled title="Save as a file">Export &#9662;</button>
+        <div class="menu pop" id="exportMenu" hidden>
+          <button data-fmt="txt">Plain text<small>.txt</small></button>
+          <button data-fmt="md">Markdown<small>.md</small></button>
+          <button data-fmt="json">With metadata<small>.json</small></button>
+          <button data-fmt="srt" id="exportSrt">Subtitles<small>.srt with timings</small></button>
+        </div>
+      </div>
+      <div class="tool"><button class="btn" id="raw" disabled title="Show the markdown source">Source</button></div>
+      <div class="tool"><button class="btn" id="verifyBtn" disabled title="Translate the answer back and compare">Check</button></div>
+      <div class="tool"><button class="btn" id="speak" disabled title="Read the answer aloud">Read</button></div>
+      <div class="vox" id="vox" role="group" aria-label="English voice">
+        <button class="voxb" data-v="us" title="US English voice">US</button>
+        <button class="voxb" data-v="gb" title="UK English voice">UK</button>
+      </div>
+      <div class="tool"><button class="btn" id="toInput" disabled title="Send the answer to the source column">To input</button></div>
+      <div class="tool"><button class="btn" id="retry" disabled title="Run it again, ignoring the memory">Again</button></div>
+      <span class="spacer"></span>
+      <span class="meta" id="sheetMeta"></span>
+    </div>
+
+    <details class="trace" id="trace">
+      <summary>Trace &middot; prompt, timings, model</summary>
+      <div class="inner">
+        <div class="kv" id="traceKv"></div>
+        <div class="prompt" id="promptBox"></div>
+      </div>
+    </details>
+  </section>
+</main>
+
+<footer class="rail" id="rail">
+  <span class="live"><i class="led"></i><span id="state">ready</span></span>
+  <span class="sep"></span>
+  <span><span class="k">model</span> <b id="modelChip">-</b></span>
+  <span class="sep hide-sm"></span>
+  <span class="hide-sm"><span class="k">speed</span> <b id="speed">-</b></span>
+  <span class="sep hide-sm"></span>
+  <span class="hide-sm"><span class="k">out</span> <b id="tokens">-</b></span>
+  <span class="sep hide-sm"></span>
+  <span class="hide-sm"><span class="k">prompt</span> <b id="promptSpeed">-</b></span>
+  <span class="sep hide-sm"></span>
+  <span class="hide-sm"><span class="k">load</span> <b id="load">-</b></span>
+  <span class="spacer"></span>
+  <button id="openKeys" title="Keyboard shortcuts">keys</button>
+  <span class="sep"></span>
+  <span id="railMeta">ready</span>
+</footer>
+
+<div class="scrim" id="scrim"></div>
+
+<aside class="panel" id="panel" aria-hidden="true" aria-label="Panel">
+  <div class="ph">
+    <h2 id="panelTitle">Glossary</h2>
+    <span class="tag" id="panelTag"></span>
+    <button class="x" id="panelClose" aria-label="Close">&#10005;</button>
+  </div>
+
+  <div class="body">
+    <section class="view" data-view="glossary">
+      <div class="sect">
+        <h3>Terms the machine must respect</h3>
+        <p class="hint">These are written into every prompt: names, brands and words that must
+          not drift. <b>Pin</b> a term (<span class="tag-dim">&#9670;</span>) when it must stay
+          untranslated, e.g. an API keyword. Nothing leaves this browser.</p>
+      </div>
+      <div class="rowlist" id="glossRows"></div>
+      <button class="btn quiet tiny" id="glossAdd" style="margin-top:14px">+ add a term</button>
+      <div class="sect" style="margin-top:26px">
+        <h3>Import / export</h3>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn quiet tiny" id="glossExport">Export .json</button>
+          <button class="btn quiet tiny" id="glossImport">Import .json</button>
+          <button class="btn quiet tiny" id="glossClear">Clear all</button>
+        </div>
+        <input type="file" id="glossFile" accept=".json,application/json" hidden>
+      </div>
+    </section>
+
+    <section class="view" data-view="history" hidden>
+      <div class="sect"><h3>Everything this browser remembers</h3>
+        <p class="hint">Click an entry to put it back on the bench. Exact repeats answer from
+          this list instantly, without touching the GPU.</p></div>
+      <div class="rowlist" id="histList"></div>
+    </section>
+
+    <section class="view" data-view="log" hidden>
+      <div class="sect"><h3>Request log</h3>
+        <p class="hint">Timings and sizes only for the last 60 runs, kept in this browser.
+          Export it to see which sentences you keep redoing (candidates for the glossary).</p></div>
+      <div class="rowlist" id="logList"></div>
+      <button class="btn quiet tiny" id="logExport" style="margin-top:14px">Export .jsonl</button>
+    </section>
+
+    <section class="view" data-view="settings" hidden>
+      <div class="sect">
+        <h3>Connection</h3>
+        <div class="field"><label for="setHost">Ollama host</label>
+          <input id="setHost" placeholder="http://127.0.0.1:11435"></div>
+        <div class="grid2">
+          <div class="field"><label for="setModel">model</label><select id="setModel"></select></div>
+          <div class="field"><label for="setDModel">model for definitions</label><select id="setDModel"></select></div>
+        </div>
+        <button class="btn quiet tiny" id="ping">Test connection</button>
+      </div>
+
+      <div class="sect">
+        <h3>Generation</h3>
+        <div class="grid2">
+          <div class="field"><label for="setTemp">temperature</label>
+            <input id="setTemp" type="number" step="0.1" min="0" max="2"></div>
+          <div class="field"><label for="setCtx">num_ctx</label>
+            <input id="setCtx" type="number" step="1024" min="512"></div>
+          <div class="field"><label for="setMax">max output tokens</label>
+            <input id="setMax" type="number" step="64" min="32" placeholder="auto"></div>
+          <div class="field"><label for="setKeep">keep_alive</label>
+            <input id="setKeep" placeholder="30m"></div>
+        </div>
+        <div class="field"><label for="setTone">voice of the translation</label>
+          <select id="setTone">
+            <option value="">faithful - no instruction added</option>
+            <option value="formal">formal / literary</option>
+            <option value="neutral">plain and neutral</option>
+            <option value="colloquial">colloquial / everyday speech</option>
+            <option value="short">concise - shorter than the original</option>
+          </select></div>
+      </div>
+
+      <div class="sect">
+        <h3>Read aloud</h3>
+        <div class="grid2">
+          <div class="field"><label for="setVoice">English voice</label>
+            <select id="setVoice">
+              <option value="auto">Automatic</option>
+              <option value="us">US - lessac (female)</option>
+              <option value="gb">UK - alan (male)</option>
+              <option value="system">System (browser)</option>
+            </select></div>
+          <div class="field"><label for="setRate">speed <span id="rateVal">1.00&times;</span></label>
+            <input id="setRate" type="range" min="0.6" max="1.4" step="0.05" value="1"></div>
+        </div>
+        <div class="testrow">
+          <button class="btn quiet tiny" id="ttsTest">Test English</button>
+        </div>
+        <p class="hint" id="ttsNote">checking the local voice...</p>
+      </div>
+      <div class="sect">
+        <h3>Bench behaviour</h3>
+        <label class="switch"><input type="checkbox" id="setWarm">
+          <span class="txt"><b>Keep the model warm</b>
+          <small>keep_alive -1: no 15-20 s reload between runs, but the model holds its VRAM until you unload it.</small></span></label>
+        <label class="switch"><input type="checkbox" id="setUnload">
+          <span class="txt"><b>Unload the other model first</b>
+          <small>One 2.7 GB model fits in this card. Switching costs ~18 s; unloading avoids the out-of-memory failure.</small></span></label>
+        <label class="switch"><input type="checkbox" id="setDetect">
+          <span class="txt"><b>Detect the source language</b>
+          <small>When a fresh paste arrives and the guess is confident, the source picker follows it.</small></span></label>
+      </div>
+
+      <div class="sect">
+        <h3>Bench data</h3>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn quiet tiny" id="dataExport">Export everything</button>
+          <button class="btn quiet tiny" id="dataWipe">Wipe history, log and memory</button>
+        </div>
+        <p class="hint">Glossary, history, translation memory and theme live in localStorage.
+          Nothing is sent anywhere except your own Ollama server.</p>
+      </div>
+    </section>
+  </div>
+
+  <div class="foot" id="panelFoot">
+    <button class="btn quiet tiny" id="panelClose2">Close</button>
+    <span class="spacer"></span>
+    <span class="tag-dim" id="panelNote">stored in this browser</span>
+  </div>
+</aside>
+
+<div class="keys" id="keys" aria-hidden="true">
+  <h3>Keys</h3>
+  <dl>
+    <dt>Ctrl &#8629;</dt><dd>translate / define / run the document</dd>
+    <dt>Ctrl S</dt><dd>swap source and target</dd>
+    <dt>Esc</dt><dd>stop the run, or close a panel</dd>
+    <dt>Ctrl G</dt><dd>glossary</dd>
+    <dt>Ctrl H</dt><dd>history</dd>
+    <dt>Ctrl ,</dt><dd>settings</dd>
+    <dt>Ctrl Shift R</dt><dd>force a hard reload of this page</dd>
+  </dl>
+  <p class="hint" style="margin-top:16px">While the page has focus, Ctrl V of a screenshot
+    attaches it; a plain text paste still goes into the source box.</p>
+  <button class="btn quiet tiny" id="keysClose" style="margin-top:14px">Close</button>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="langs.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,8 @@
+# optional Piper voices and binaries - too large for the repository
+tts/
+
+__pycache__/
+*.pyc
+*.wav
+.DS_Store
+Thumbs.db
